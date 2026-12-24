@@ -1,0 +1,86 @@
+name: Shadow Quest — Godot 4.3 validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - automation/shadow-quest-full-upgrade-20261225
+    paths:
+      - '**/*.gd'
+      - '**/*.tscn'
+      - '**/*.tres'
+      - '**/*.res'
+      - '**/*.godot'
+      - '**/*.zip'
+      - '.github/workflows/godot-check.yml'
+  pull_request:
+    paths:
+      - '**/*.gd'
+      - '**/*.tscn'
+      - '**/*.tres'
+      - '**/*.res'
+      - '**/*.godot'
+      - '**/*.zip'
+      - '.github/workflows/godot-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shadow-quest-godot-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Install archive tools
+        run: sudo apt-get update && sudo apt-get install -y unzip
+
+      - name: Download Godot 4.3
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.3-stable_linux.x86_64
+          echo "/tmp/godot" >> "$GITHUB_PATH"
+          mv /tmp/godot/Godot_v4.3-stable_linux.x86_64 /tmp/godot/godot
+
+      - name: Extract latest milestone archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="$(find . -maxdepth 1 -type f -name 'Shadow_Quest_Milestone_*.zip' -printf '%f\n' | sort -V | tail -n 1)"
+          if [ -z "$ARCHIVE" ]; then
+            ARCHIVE="$(find . -maxdepth 1 -type f -name 'Shadow_Quest*.zip' -printf '%f\n' | sort -V | tail -n 1)"
+          fi
+          test -n "$ARCHIVE" || { echo "No Shadow Quest ZIP archive found at repository root"; exit 1; }
+          echo "Selected archive: $ARCHIVE"
+          mkdir -p /tmp/shadow-quest
+          unzip -q "$ARCHIVE" -d /tmp/shadow-quest
+          PROJECT_FILE="$(find /tmp/shadow-quest -type f -name project.godot -print -quit)"
+          test -n "$PROJECT_FILE" || { echo "project.godot was not found in the archive"; exit 1; }
+          echo "PROJECT_DIR=$(dirname "$PROJECT_FILE")" >> "$GITHUB_ENV"
+
+      - name: Import project and validate editor parsing
+        run: godot --headless --editor --path "$PROJECT_DIR" --quit
+
+      - name: Run headless startup smoke test
+        run: godot --headless --path "$PROJECT_DIR" --quit-after 120
+
+      - name: Upload Godot logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadow-quest-godot-logs
+          path: |
+            ~/.local/share/godot/app_userdata/**
+            /tmp/shadow-quest/**
+          if-no-files-found: ignore
+          retention-days: 7
